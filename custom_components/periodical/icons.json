@@ -1,0 +1,150 @@
+{
+  "entity": {
+    "sensor": {
+      "shift_start_today": {
+        "default": "mdi:clock-start"
+      },
+      "shift_end_today": {
+        "default": "mdi:clock-end"
+      },
+      "status_today": {
+        "default": "mdi:information-outline"
+      },
+      "coworkers_today": {
+        "default": "mdi:account-group"
+      },
+      "tomorrow_shift_date": {
+        "default": "mdi:account-clock"
+      },
+      "tomorrow_shift_start": {
+        "default": "mdi:clock-start"
+      },
+      "tomorrow_shift_end": {
+        "default": "mdi:clock-end"
+      },
+      "next_shift_date": {
+        "default": "mdi:calendar-arrow-right"
+      },
+      "next_shift_start": {
+        "default": "mdi:clock-start"
+      },
+      "next_shift_end": {
+        "default": "mdi:clock-end"
+      },
+      "shifts_this_week": {
+        "default": "mdi:calendar-week"
+      },
+      "hours_this_week": {
+        "default": "mdi:clock-outline"
+      },
+      "working_days_month": {
+        "default": "mdi:calendar-month"
+      },
+      "shifts_this_year": {
+        "default": "mdi:calendar-blank-multiple"
+      },
+      "shifts_remaining_year": {
+        "default": "mdi:calendar-arrow-right"
+      },
+      "hours_this_year": {
+        "default": "mdi:clock-check-outline"
+      },
+      "vacation_remaining": {
+        "default": "mdi:beach"
+      },
+      "vacation_used": {
+        "default": "mdi:umbrella-beach"
+      },
+      "vacation_total": {
+        "default": "mdi:calendar-check"
+      },
+      "pay_month_netto": {
+        "default": "mdi:cash-multiple"
+      },
+      "pay_last_month_netto": {
+        "default": "mdi:cash-check"
+      },
+      "pay_month_gross": {
+        "default": "mdi:currency-usd"
+      },
+      "pay_month_hours": {
+        "default": "mdi:timer-outline"
+      },
+      "pay_month_shifts": {
+        "default": "mdi:calendar-clock"
+      },
+      "pay_oncall_month": {
+        "default": "mdi:phone-clock"
+      },
+      "pay_oncall_hours_month": {
+        "default": "mdi:phone-clock"
+      },
+      "pay_overtime_month": {
+        "default": "mdi:timer-plus-outline"
+      },
+      "pay_sick_days_month": {
+        "default": "mdi:emoticon-sick-outline"
+      },
+      "pay_sick_hours_month": {
+        "default": "mdi:emoticon-sick-outline"
+      },
+      "pay_vab_days_month": {
+        "default": "mdi:baby-face-outline"
+      },
+      "pay_leave_days_month": {
+        "default": "mdi:calendar-minus"
+      },
+      "ob_summary": {
+        "default": "mdi:cash-plus"
+      },
+      "absence_summary": {
+        "default": "mdi:cash-minus"
+      },
+      "absences_count": {
+        "default": "mdi:calendar-remove"
+      },
+      "account": {
+        "default": "mdi:account"
+      }
+    },
+    "binary_sensor": {
+      "working_today": {
+        "default": "mdi:briefcase-check"
+      },
+      "on_call_today": {
+        "default": "mdi:phone-in-talk"
+      },
+      "absent_today": {
+        "default": "mdi:account-off"
+      },
+      "api_problem": {
+        "default": "mdi:cloud-alert"
+      },
+      "account_active": {
+        "default": "mdi:account-check"
+      }
+    },
+    "calendar": {
+      "shifts": {
+        "default": "mdi:calendar-clock"
+      }
+    }
+  },
+  "services": {
+    "get_schedule_date": {
+      "service": "mdi:calendar-today"
+    },
+    "get_schedule_week": {
+      "service": "mdi:calendar-week"
+    },
+    "get_schedule_range": {
+      "service": "mdi:calendar-range"
+    },
+    "get_pay_month": {
+      "service": "mdi:cash"
+    },
+    "get_vacation_balance": {
+      "service": "mdi:beach"
+    }
+  }
+}

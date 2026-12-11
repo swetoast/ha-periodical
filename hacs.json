@@ -1,5 +1,5 @@
 {
   "name": "Periodical",
-  "homeassistant": "2024.11.0",
-  "render_readme": true
+  "homeassistant": "2026.12.2",
+  "hacs": "2.0.0"
 }
