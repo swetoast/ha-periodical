@@ -1,12 +1,9 @@
 # Periodical for Home Assistant
 
-[![Validate](https://github.com/swetoast/ha-periodical/actions/workflows/main.yml/badge.svg)](https://github.com/swetoast/ha-periodical/actions/workflows/main.yml)
 [![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Bring your shift schedule from a self-hosted Periodical server into Home Assistant: today's shift and status, what comes next, who you work with, hours and shifts for the week, month and year, vacation days, pay and a calendar of every shift.
-
-Version 2 reads Periodical API v2, which builds every day with the same code as the Periodical web pages. Swaps, shift changes, on-call changes, stand-in bookings, overtime and absences therefore come out exactly as the web shows them.
 
 ## Highlights
 
