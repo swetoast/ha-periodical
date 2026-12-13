@@ -1,5 +1,5 @@
 /**
- * periodical-card.js v6.9
+ * periodical-card.js v6.10
  * Custom Lovelace card for the Periodical Home Assistant integration.
  *
  * Shipped with the integration and registered automatically as a Lovelace
@@ -10,7 +10,7 @@
  *   type: custom:periodical-card
  */
 
-const CARD_VERSION = '6.9';
+const CARD_VERSION = '6.10';
 
 console.info(`%c periodical-card ${CARD_VERSION} `, 'background:#0ea5e9;color:#fff;border-radius:3px');
 
@@ -48,6 +48,7 @@ function discoverPrefix(hass, forced) {
 }
 
 const ENTITY_MAP = {
+  account: { domain: 'sensor', suffix: 'account' },
   working_today: { domain: 'binary_sensor', suffix: 'working_today' },
   absent_today: { domain: 'binary_sensor', suffix: 'absent_today' },
   on_call_today: { domain: 'binary_sensor', suffix: 'on_call_today' },
@@ -111,9 +112,30 @@ function parseTime(str) {
   return isNaN(iso) ? null : iso;
 }
 
+const SCHEDULE_ZONE = 'Europe/Stockholm';
 function formatTime(str) {
+  const wall = String(str ?? '').match(/^(\d{1,2}):(\d{2})$/);
+  if (wall && +wall[1] < 24 && +wall[2] < 60) return `${wall[1].padStart(2, '0')}:${wall[2]}`;
   const d = parseTime(str);
-  return d ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : '--:--';
+  return d ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: SCHEDULE_ZONE }) : '--:--';
+}
+function shiftWindow(start, end) {
+  // HA timestamp states include offsets; use instants rather than time-of-day math.
+  const iso = /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i;
+  if (!iso.test(start ?? '') || !iso.test(end ?? '')) return null;
+  const from = Date.parse(start);
+  const to = Date.parse(end);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return null;
+  const now = Date.now();
+  return {
+    progress: Math.max(0, Math.min(100, Math.floor((now - from) * 100 / (to - from)))),
+    remaining: now >= from && now < to ? Math.ceil((to - now) / 60000) : null,
+  };
+}
+function numberOrNull(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
 }
 
 function formatDate(str) {
@@ -125,9 +147,12 @@ function formatDate(str) {
 function daysUntil(str) {
   const target = parseLocalDate(str);
   if (!target) return null;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return Math.round((target - today) / 86400000);
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: SCHEDULE_ZONE, year: 'numeric', month: 'numeric', day: 'numeric',
+  }).formatToParts(new Date());
+  const part = (type) => Number(parts.find((p) => p.type === type)?.value);
+  return (Date.UTC(target.getFullYear(), target.getMonth(), target.getDate()) -
+    Date.UTC(part('year'), part('month') - 1, part('day'))) / 86400000;
 }
 
 function toLocalMins(str) {
@@ -1036,7 +1061,7 @@ class PeriodicalCard extends HTMLElement {
   }
 
   _attr(k, a) {
-    return this._state(k)?.attributes?.[a] ?? null;
+    return this._val(k) === null ? null : (this._state(k)?.attributes?.[a] ?? null);
   }
 
 
@@ -1077,6 +1102,8 @@ class PeriodicalCard extends HTMLElement {
       // Registry data is not available in every Home Assistant frontend context.
     }
 
+    const accountName = this._attr('account', 'name') || this._val('account');
+    if (accountName) return accountName;
     const p = this._prefix();
     return p ? p.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : 'Periodical';
   }
@@ -1106,43 +1133,49 @@ class PeriodicalCard extends HTMLElement {
 
     const statusToday = String(this._val('status_today') || '').toLowerCase();
 
-    // The binary sensors already account for on-call days and for the tail of
-    // last night's shift, so they win whenever they report a state. The raw day
-    // status is only a fallback for installs where a sensor is missing.
     const workingState = this._val('working_today');
     const absentState = this._val('absent_today');
     const onCallState = this._val('on_call_today');
-
-    const isWorking = workingState !== null
-      ? workingState === 'on'
-      : statusToday === 'working';
-
-    // Finishing a night shift on the first morning of a holiday is still work.
+    const carriedOver = this._attr('shift_start', 'carried_over') === true ||
+      this._attr('status_today', 'carried_over_shift') === true ||
+      this._attr('working_today', 'carried_over_shift') === true;
+    const shiftCode = this._attr('shift_start', 'shift_code') || this._attr('shift_end', 'shift_code') ||
+      this._attr('working_today', 'shift_code');
+    const isOnCallDay = onCallState === 'on' || statusToday === 'oncall' ||
+      this._attr('status_today', 'on_call') === true || this._attr('shift_start', 'on_call') === true || shiftCode === 'OC';
+    const calledIn = this._attr('on_call_today', 'called_in') === true;
+    const actualWork = workingState === 'on' || (workingState === null && statusToday === 'working');
+    const isWorking = actualWork && (carriedOver || !isOnCallDay || calledIn || /^OT(?:-|$)/i.test(shiftCode ?? ''));
+    // An active overnight shift can carry into an absence on the next day.
     const isAbsent = !isWorking && (absentState !== null
       ? absentState === 'on'
-      : ['absent', 'sick', 'vab', 'leave', 'vacation', 'parental'].includes(statusToday));
-
-    const isOnCall = !isWorking && !isAbsent && onCallState === 'on';
+      : ['absent', 'sick', 'vab', 'leave', 'vacation', 'parental', 'late_unpaid', 'late_paid'].includes(statusToday));
+    const isOnCall = !isWorking && !isAbsent && isOnCallDay;
+    const scheduleKnown = Boolean(statusToday) || workingState === 'off';
 
     const title = this._userName();
     const rotWeek = this._val('rotation_week');
 
     const shiftStart = this._val('shift_start');
     const shiftEnd = this._val('shift_end');
+    const displayStart = this._attr('shift_start', 'start_time') || shiftStart;
+    const displayEnd = this._attr('shift_start', 'end_time') || shiftEnd;
     const shiftLabel = this._attr('shift_start', 'shift_label') || this._attr('shift_end', 'shift_label');
-    const shiftCode = this._attr('shift_start', 'shift_code') || this._attr('shift_end', 'shift_code');
     const shiftColor = safeColor(this._attr('shift_start', 'shift_color') || this._attr('shift_end', 'shift_color'));
 
-    const progressStart = this._attr('shift_start', 'start_time') || shiftStart;
-    const progressEnd = this._attr('shift_start', 'end_time') || shiftEnd;
     const shiftOvernight = this._attr('shift_start', 'overnight');
-
-    const pct = isWorking ? shiftProgress(progressStart, progressEnd, shiftOvernight) : null;
-    const remainMins = isWorking ? shiftRemaining(progressStart, progressEnd, shiftOvernight) : null;
+    const window = isWorking ? shiftWindow(shiftStart, shiftEnd) : null;
+    const pct = isWorking ? (window ? window.progress : shiftProgress(displayStart, displayEnd, shiftOvernight)) : null;
+    const remainMins = isWorking ? (window ? window.remaining : shiftRemaining(displayStart, displayEnd, shiftOvernight)) : null;
     const remainTxt = formatDuration(remainMins);
 
     const coworkersRaw = this._attr('coworkers_today', 'co_workers') ?? [];
-    const coworkers = Array.isArray(coworkersRaw) ? coworkersRaw : [];
+    const coworkers = Array.isArray(coworkersRaw) ? coworkersRaw.filter((cw) => cw && typeof cw === 'object' && cw.name) : [];
+    const nameSet = (value) => new Set((Array.isArray(value) ? value : String(value ?? '').split(','))
+      .map((name) => String(name).trim()).filter(Boolean));
+    const sameShiftRaw = this._attr('coworkers_today', 'same_shift');
+    const sameShift = nameSet(sameShiftRaw);
+    const handover = nameSet(this._attr('coworkers_today', 'handover'));
 
     const selfEntry = (isWorking && shiftCode)
       ? {
@@ -1154,52 +1187,60 @@ class PeriodicalCard extends HTMLElement {
       : null;
 
     const cwGroups = groupCoworkers(selfEntry ? [selfEntry, ...coworkers] : coworkers);
+    const coworkerNote = (group) => {
+      const others = group.members.filter((cw) => !cw.isSelf);
+      if (!others.length || group.key === 'oncall') return '';
+      if (others.every((cw) => sameShift.has(cw.name))) return ' · with you';
+      if (others.every((cw) => handover.has(cw.name))) return ' · handover';
+      return sameShiftRaw === null && group.members.some((cw) => cw.isSelf) ? ' · with you' : '';
+    };
 
     const nextDate = this._val('next_shift_date');
-    const nextStart = this._val('next_shift_start') || this._attr('next_shift_date', 'start_time');
-    const nextEnd = this._val('next_shift_end') || this._attr('next_shift_date', 'end_time');
+    const nextStart = this._val('next_shift_start') || this._attr('next_shift_date', 'start_time') || this._attr('next_shift_date', 'start');
+    const nextEnd = this._val('next_shift_end') || this._attr('next_shift_date', 'end_time') || this._attr('next_shift_date', 'end');
     const nextCode = this._attr('next_shift_date', 'shift_code');
     const nextLabel = this._attr('next_shift_date', 'shift_label');
-    const daysAway = daysUntil(nextDate);
+    const daysAway = nextDate ? (numberOrNull(this._attr('next_shift_date', 'days_from_today')) ?? daysUntil(nextDate)) : null;
 
     const tomDate = this._val('tomorrow_date');
     const tomStart = this._val('tomorrow_start') || this._attr('tomorrow_date', 'start_time');
     const tomEnd = this._val('tomorrow_end') || this._attr('tomorrow_date', 'end_time');
     const tomCode = this._attr('tomorrow_date', 'shift_code');
-    const tomLabel = this._attr('tomorrow_date', 'shift_label');
+    const tomLabel = this._attr('tomorrow_date', 'shift_label') || this._attr('tomorrow_date', 'status');
 
     const shiftsWeek = this._num('shifts_week');
     const hoursWeek = this._num('hours_week');
 
-    const payGross = this._num('pay_gross');
+    const payGross = this._num('pay_gross') ?? numberOrNull(this._attr('pay_netto', 'brutto_pay'));
     const payNetto = this._num('pay_netto');
     const payHours = this._num('pay_hours');
     const payShifts = this._num('pay_shifts');
     const workingDays = this._num('working_days');
-    const payOncall = this._num('pay_oncall');
+    const payOncall = this._num('pay_oncall') ?? numberOrNull(this._attr('pay_netto', 'oncall_pay'));
     const payOncallHours = this._num('pay_oncall_hours');
-    const payOvertime = this._num('pay_overtime');
+    const payOvertime = this._num('pay_overtime') ?? numberOrNull(this._attr('pay_netto', 'ot_pay'));
     const paySickDays = this._num('pay_sick_days');
     const paySickHours = this._num('pay_sick_hours');
     const payVabDays = this._num('pay_vab_days');
     const payLeaveDays = this._num('pay_leave_days');
 
     const obToday = this._num('ob_today');
-    const obMonthTotal = this._num('ob_summary');
-    const obAttrs = this._state('ob_summary')?.attributes || {};
-    const obMonthHours = Number(obAttrs.total_hours || 0);
+    const obMonthTotal = this._num('ob_summary') ?? numberOrNull(this._attr('pay_netto', 'ob_total_pay'));
+    const obPay = this._attr('pay_netto', 'ob_pay');
+    const obHours = this._attr('pay_netto', 'ob_hours');
+    const obMonthHours = numberOrNull(this._attr('ob_summary', 'total_hours'));
 
     const obCodes = ['ob1', 'ob2', 'ob3', 'ob4', 'ob5']
       .map((c) => ({
         code: c.toUpperCase(),
-        pay: Number(obAttrs[`${c}_pay`] || 0),
-        hours: Number(obAttrs[`${c}_hours`] || 0),
+        pay: numberOrNull(this._attr('ob_summary', `${c}_pay`)) ?? numberOrNull(obPay?.[c.toUpperCase()]) ?? 0,
+        hours: numberOrNull(this._attr('ob_summary', `${c}_hours`)) ?? numberOrNull(obHours?.[c.toUpperCase()]) ?? 0,
         color: OB_COLORS[c.toUpperCase()] || '#0ea5e9',
       }))
       .filter((o) => o.pay > 0 || o.hours > 0);
 
     const sickObTotal = this._num('sick_ob_summary');
-    const absMonthDed = this._num('absence_summary');
+    const absMonthDed = this._num('absence_summary') ?? numberOrNull(this._attr('pay_netto', 'absence_deduction'));
 
     const shiftsYear = this._num('shifts_year');
     const shiftsRemaining = this._num('shifts_remaining');
@@ -1210,11 +1251,11 @@ class PeriodicalCard extends HTMLElement {
       : null;
 
     const vacRem = this._num('vacation_remaining');
-    const vacTotal = this._num('vacation_total');
-    const vacUsed = this._num('vacation_used');
+    const vacTotal = this._num('vacation_total') ?? numberOrNull(this._attr('vacation_remaining', 'total_available'));
+    const vacUsed = this._num('vacation_used') ?? numberOrNull(this._attr('vacation_remaining', 'used_days'));
 
-    const vacPct = (vacTotal > 0)
-      ? Math.max(0, Math.min(100, Math.round(((vacUsed ?? 0) / vacTotal) * 100)))
+    const vacPct = (vacTotal > 0 && vacUsed !== null)
+      ? Math.max(0, Math.min(100, Math.round((vacUsed / vacTotal) * 100)))
       : null;
 
     const absences = this._num('absences');
@@ -1224,11 +1265,17 @@ class PeriodicalCard extends HTMLElement {
     const vacDaysToSave = (typeof vacProj.days_to_save === 'number') ? vacProj.days_to_save : null;
 
     const apiKey = 'api_problem';
-
     const apiState = this._val(apiKey);
-    const apiStale =
-      apiState === 'on' ||
-      this._attr(apiKey, 'using_stale_data') === true;
+    const apiStale = this._attr(apiKey, 'using_stale_data') === true;
+    const apiDisconnected = this._attr(apiKey, 'connected') === false || this._attr(apiKey, 'api_circuit_open') === true;
+    const apiPartial = this._attr(apiKey, 'partial_failure') === true;
+    const forbidden = this._attr(apiKey, 'forbidden_endpoints');
+    const apiRestricted = (Array.isArray(forbidden) || typeof forbidden === 'string') && forbidden.length > 0;
+    const apiNotice = apiStale ? 'Some Periodical data is cached.'
+      : apiDisconnected ? 'Periodical API is unreachable.'
+      : apiRestricted ? 'The Periodical key does not have access to some data.'
+      : apiPartial ? 'Some Periodical data could not be refreshed.'
+      : apiState === 'on' ? 'Periodical reported an API problem.' : '';
 
     let iconName;
     let iconClass;
@@ -1258,8 +1305,8 @@ class PeriodicalCard extends HTMLElement {
       iconName = 'mdi:home-outline';
       iconClass = 'icon-off';
       stateClass = 'state-off';
-      stateText = 'Day off';
-      offMessage = 'No shift scheduled today';
+      stateText = scheduleKnown ? 'Day off' : 'Unavailable';
+      offMessage = scheduleKnown ? 'No shift scheduled today' : 'Schedule data is unavailable';
     }
 
     const sBadgeStyle = shiftColor
@@ -1304,7 +1351,8 @@ class PeriodicalCard extends HTMLElement {
 
     const showTom = tomDate && tomDate !== nextDate;
     const nxtA = nxtBlock('Up next', whenText, nextStart, nextEnd, nextDate, nextCode, nextLabel, true);
-    const nxtB = showTom ? nxtBlock('Then', '', tomStart, tomEnd, tomDate, tomCode, tomLabel, false) : '';
+    const tomorrowFirst = showTom && (!nextDate || tomDate < nextDate);
+    const nxtB = showTom ? nxtBlock(tomorrowFirst ? 'Tomorrow' : 'Then', '', tomStart, tomEnd, tomDate, tomCode, tomLabel, false) : '';
 
     const hasObBreakdown =
       obCodes.length > 0 ||
@@ -1346,7 +1394,7 @@ class PeriodicalCard extends HTMLElement {
     }
 
     const obChartTotal = obCodes.reduce((sum, o) => sum + o.pay, 0);
-    const obHoursTotal = obMonthHours || obCodes.reduce((sum, o) => sum + o.hours, 0);
+    const obHoursTotal = obMonthHours ?? obCodes.reduce((sum, o) => sum + o.hours, 0);
 
     let obCursor = 0;
     const obChartSegments = obCodes.map((o) => {
@@ -1435,7 +1483,7 @@ class PeriodicalCard extends HTMLElement {
               ? `
                 <div class="hero-times">
                   <div>
-                    <div class="ht-big">${escapeHtml(formatTime(shiftStart))}</div>
+                    <div class="ht-big">${escapeHtml(formatTime(displayStart))}</div>
                     <div class="ht-lbl">Start</div>
                   </div>
 
@@ -1451,7 +1499,7 @@ class PeriodicalCard extends HTMLElement {
                   }
 
                   <div>
-                    <div class="ht-big">${escapeHtml(formatTime(shiftEnd))}</div>
+                    <div class="ht-big">${escapeHtml(formatTime(displayEnd))}</div>
                     <div class="ht-lbl r">End</div>
                   </div>
                 </div>
@@ -1481,8 +1529,8 @@ class PeriodicalCard extends HTMLElement {
 
         <div class="body">
           ${
-            apiStale
-              ? `<div class="stale-banner mb">Periodical API is unreachable. Showing cached schedule data.</div>`
+            apiNotice
+              ? `<div class="stale-banner mb">${escapeHtml(apiNotice)}</div>`
               : ''
           }
 
@@ -1492,13 +1540,15 @@ class PeriodicalCard extends HTMLElement {
                 <div class="tile pad mb">
                   <div class="sec-lbl" style="margin-top:0">On shift today</div>
                   ${
-                    cwGroups.length === 0
+                    this._val('coworkers_today') === null
+                      ? `<span style="font-size:13px;color:var(--metro-text-secondary)">Co-worker data is unavailable</span>`
+                      : cwGroups.length === 0
                       ? `<span style="font-size:13px;color:var(--metro-text-secondary)">No co-workers scheduled</span>`
                       : cwGroups.map((g, i) => `
                         ${i > 0 ? '<div class="cw-div"></div>' : ''}
                         <div class="cw-group">
                           <div class="cw-lbl">
-                            ${escapeHtml(g.label)}${g.members.some((m) => m.isSelf) ? ' · with you' : ''}
+                            ${escapeHtml(g.label)}${coworkerNote(g)}
                           </div>
                           <div class="cw-names">
                             ${g.members.map((cw) => {
@@ -1516,7 +1566,7 @@ class PeriodicalCard extends HTMLElement {
 
           ${
             nxtA || nxtB
-              ? `<div class="upcoming${!nxtB ? ' solo' : ''} mb">${nxtA}${nxtB}</div>`
+              ? `<div class="upcoming${!nxtA || !nxtB ? ' solo' : ''} mb">${tomorrowFirst ? nxtB + nxtA : nxtA + nxtB}</div>`
               : ''
           }
 
@@ -1666,7 +1716,7 @@ class PeriodicalCard extends HTMLElement {
                           </div>
 
                           <div class="vac-right">
-                            <div class="vac-sub">${escapeHtml(vacUsed ?? 0)} of ${escapeHtml(vacTotal ?? '?')} days used</div>
+                            <div class="vac-sub">${vacUsed === null ? '' : `${escapeHtml(vacUsed)}${vacTotal === null ? '' : ` of ${escapeHtml(vacTotal)}`} days used`}</div>
 
                             ${
                               vacPct !== null
